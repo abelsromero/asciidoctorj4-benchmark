@@ -1,0 +1,487 @@
+= Plan: Benchmark of AsciidoctorJ JRuby and Java
+:toc:
+
+== Goal
+
+Use this project to compare `asciidoctorj-jruby` and `asciidoctorj-java`.
+The two implementations must use the same Java source code, input, JDK and JVM options.
+
+The project must measure:
+
+* First conversion: the first conversion in a new JVM.
+* Warm performance: repeated conversions in a JVM after warm-up.
+* Resource use: memory allocation, peak use of the JVM memory pools, garbage collection (GC), class loading and compilation by the just-in-time (JIT) compiler.
+
+Total process time and total process memory are optional. See <<_memory_values>> and Phase 4.
+
+== Current State
+
+[cols="1,3"]
+|===
+|Phase |Status
+
+|1. Run the two implementations
+|Implemented.
+
+|2. JMH benchmarks
+|Not started.
+
+|3. JMH profilers and comparison report
+|Not started.
+
+|4. Optional: total process time and memory
+|Not started.
+|===
+
+=== Tests in a Temporary Copy
+
+Tests in a temporary copy of the project showed that JMH 1.37 can run with the two classpaths, without a Gradle plugin.
+The project does not contain this test code.
+
+* The benchmark converted a small string. It did not convert `features.adoc`.
+* The copy had a build from before Phase 1.
+* Gradle ran the benchmark with GraalVM Community 25.0.2.
+* A second test ran the `gc` and `mempool` profilers directly with Java 21. They gave results for the two implementations.
+* The tests used only the throughput mode. They did not use `SingleShotTime`.
+* The `jfr`, `cl` and `comp` profilers are in the JMH profiler list, but the tests did not run them.
+
+Do these checks again with the current build. Do not use the numbers from these tests to compare performance.
+
+== Decisions
+
+=== Missing Include in the Showcase
+
+The last line of `features.adoc` is `include::missing.adoc[]`.
+This line is there on purpose.
+`FeaturesShowcaseTest` expects these results, and no other errors:
+
+* One log message, `include file not found`.
+* One `Unresolved directive` text in the output.
+
+=== One Classpath for Each Implementation
+
+Each implementation has its own Gradle configuration.
+The two implementations must not be on the same classpath.
+
+=== Java 21 Toolchain
+
+The build uses a Java 21 toolchain.
+Compilation, tests and run tasks use this JDK, also when Gradle runs on a different Java version.
+All new tasks that start a JVM must use this toolchain.
+
+The toolchain does not set the JDK vendor or the exact version.
+These can be different on different computers.
+
+=== JMH Without a Gradle Plugin
+
+Use a `jmh` source set, the JMH annotation processor and `JavaExec` tasks.
+Do not use the `me.champeau.jmh` plugin.
+
+The plugin is built around one `jmh` source set and one main benchmark task.
+This project must run the same benchmarks with two classpaths.
+`JavaExec` tasks control these classpaths directly.
+
+=== JMH for All Measurements in the JVM
+
+Use JMH from the start. Do not write our own measurement runner.
+
+[cols="1,2"]
+|===
+|Need |JMH function
+
+|Warm performance
+|`AverageTime` mode, with warm-up and forks.
+
+|First conversion in a new JVM
+|`SingleShotTime` mode, with no warm-up, one iteration and many forks.
+
+|Statistics and result files
+|Included in JMH.
+
+|Resource use
+|JMH profilers.
+|===
+
+`System.nanoTime()` is applicable to measure elapsed time.
+But a correct benchmark also needs control of warm-up and forks, protection against removal of work by the JIT compiler, and statistics.
+JMH supplies these functions.
+
+JMH does not measure these values:
+
+* Total process time. `SingleShotTime` does not include the start of the JVM.
+JMH also runs its own code before the benchmark.
+* Total process memory. The JMH 1.37 profiler list has no profiler for this value.
+
+== Memory Values
+
+A "memory size" can have different meanings.
+Each report must use the metric name and the definition from this section.
+Do not use the label "memory size" or "memory use" without them.
+
+All JMH values come from the forked JVM. That JVM also runs JMH code.
+`KiB` is 1024 bytes.
+
+=== Allocation and GC: `-prof gc`
+
+[cols="1,1,3"]
+|===
+|Metric |Unit |Exact meaning
+
+|`gc.alloc.rate.norm`
+|B/op
+|Heap bytes that the JVM allocates for each benchmark operation.
+It includes objects that the GC removes later.
+It is not the memory that stays in use, and it is not a peak.
+*This is the primary memory value to compare the implementations.*
+
+|`gc.alloc.rate`
+|MB/sec
+|Heap allocation for each second.
+It changes also when the number of operations for each second changes.
+Do not use it alone to compare the implementations.
+
+|`gc.count`
+|counts
+|Number of garbage collections during the measurement.
+
+|`gc.time`
+|ms
+|Time of these garbage collections, as the JVM reports it.
+|===
+
+=== Peak Use of Memory Pools: `-prof mempool`
+
+JMH resets the peak of each pool before each iteration.
+After the iteration, it reads the peak of the used bytes in the pool.
+The result is the maximum of these values.
+This was examined in the JMH 1.37 class `MemPoolProfiler`.
+
+The names of the pools depend on the JVM and the garbage collector. These names are from the G1 collector.
+
+[cols="2,3"]
+|===
+|Metric (KiB) |Exact meaning
+
+|`mempool.G1 Eden Space.used`
+|Peak use of the heap area for new objects.
+The heap size and the GC have a large effect on this value.
+
+|`mempool.G1 Survivor Space.used`
+|Peak use of the heap area for objects that stayed after a young collection.
+
+|`mempool.G1 Old Gen.used`
+|Peak use of the heap area for objects with a long life.
+It can include objects that are no longer in use, but that the GC did not remove yet.
+
+|`mempool.Metaspace.used`
+|Peak use of the memory for class data. It is not part of the heap.
+It includes the compressed class space.
+
+|`mempool.Compressed Class Space.used`
+|Peak use of a part of metaspace. Do not add it to the metaspace value.
+
+|`mempool.CodeHeap '<name>'.used`
+|Peak use of one area for compiled code and other generated JVM code.
+
+|`mempool.total.codeheap.used`
+|Total that JMH reports for the code areas.
+
+|`mempool.total.used`
+|Total that JMH reports for all pools.
+*Do not use it as the peak memory of the JVM.*
+The pools can reach their peaks at different times.
+In the test results, this total also agreed with a sum that counts the compressed class space two times.
+|===
+
+=== Values That These Profilers Do Not Give
+
+[cols="1,3"]
+|===
+|Value |Exact meaning and status
+
+|Retained memory
+|Memory that stays in use, for example the size of a processor.
+Allocation and pool peaks do not give this value.
+This plan does not measure it.
+
+|Peak resident set size (RSS)
+|Maximum physical memory that the process had in RAM at one time.
+It includes more than the heap, for example class data, compiled code, thread stacks, native memory and loaded libraries.
+It does not include memory in swap.
+On Linux, `VmHWM` in `/proc/self/status` gives this value for the full life of the process.
+In a JMH fork, this includes the start of the JVM, JMH code, warm-up and measurement.
+It is optional. See Phase 4.
+|===
+
+== Phase 1: Run the Two Implementations
+
+Status: implemented.
+
+=== Result
+
+* The main code compiles against `asciidoctorj-api` only.
+* For each implementation, `build.gradle` has these configurations:
+** `<implementation>Engine` declares the dependency.
+** `<implementation>Runtime` is the classpath to run the main code.
+** `<implementation>TestRuntime` is the classpath to run the tests.
+* `runFeaturesJava` and `runFeaturesJruby` write the output to `build/docs/<implementation>`.
+`runFeatures` runs the two tasks.
+* The property `-Pimpl` selects the implementation for the `run` and `test` tasks, and for the distribution.
+The default value is `java`.
+An unknown value stops the build.
+* The Java toolchain uses Java 21.
+
+=== Tests
+
+* `testJava` and `testJruby` run the shared tests with one classpath.
+* `check` runs the tests with the two implementations.
+The `test` task uses the implementation from `-Pimpl`, so `check` adds only the task of the other implementation.
+This prevents a second run of the same tests.
+* `ImplementationTest` makes sure of these conditions:
+** The tests run on Java 21.
+** The classpath contains only the expected implementation.
+The build gives its name in the system property `expectedImpl`.
+
+=== Done When
+
+[cols="3,1"]
+|===
+|Condition |Met
+
+|`./gradlew runFeatures` makes one HTML file for each implementation.
+|Yes
+
+|`./gradlew check` passes for the two implementations.
+|Yes
+|===
+
+== Phase 2: JMH Benchmarks
+
+=== Work
+
+. Add JMH 1.37 to the version catalog: `jmh-core` and `jmh-generator-annprocess`.
+. Add the `jmh` source set in `src/jmh/java`.
+It compiles against the main code and `asciidoctorj-api`.
+. For each JMH task, add `<implementation>Runtime` to the classpath of the `jmh` source set.
+The source set must not add an implementation of its own.
+Make sure that the forked JVMs use the Java 21 toolchain.
+. Add these benchmarks:
++
+[cols="2,3,1"]
+|===
+|Benchmark |Measures |Mode
+
+|`firstConversion`
+|In a new JVM, create the processor, convert the showcase input one time and close the processor.
+All three operations are in the benchmark method.
+No `@Setup` method must use AsciidoctorJ.
+|Single shot time
+
+|`createProcessor`
+|Create and close a processor in a warm JVM. This is not the first conversion.
+|Average time
+
+|`convertString`
+|Convert a small string to an HTML fragment.
+|Average time
+
+|`loadDocument`
+|Parse the showcase input without conversion.
+|Average time
+
+|`convertShowcase`
+|Convert the showcase input to a file. This includes disk input and output.
+|Average time
+|===
+
+. For `convertString`, `loadDocument` and `convertShowcase`, create the processor one time for each fork, in a `@Setup` method.
+. Return each result from the benchmark method, so that the JIT compiler does not remove the work.
+. `loadDocument` needs a new method in `AsciidocConverter`.
+The method must set the base directory and safe mode, so that includes operate.
+. For the showcase input, use a copy of `features.adoc` without the missing include.
+The missing include causes a `SEVERE` message for each conversion, which has an effect on the measurement.
+Find a method that keeps the two files the same in all other content.
+. Pass the input and output paths to the benchmarks as parameters.
+Write all output below `build/`.
+. Set the default forks and iterations with annotations in each benchmark:
++
+[cols="2,1,1,1,1"]
+|===
+|Benchmarks |Forks |Warm-up forks |Warm-up iterations |Measurement iterations
+
+|`firstConversion`
+|20
+|1
+|0
+|1
+
+|All other benchmarks
+|3
+|0
+|5
+|5
+|===
++
+JMH does not include the results of a warm-up fork.
+This decreases the effect of an empty file cache.
+. Add the properties `-PjmhIncludes`, `-PjmhForks`, `-PjmhWarmups` and `-PjmhIterations`.
+Give a value to JMH only when the property is set, because this value replaces the annotations of all benchmarks.
+. Examine the results of each iteration, and increase the warm-up if the results do not become stable.
+JRuby can need a longer warm-up.
+. Add the tasks `jmhJruby` and `jmhJava`, and the task `jmh` that runs the two tasks.
+Do not let the two tasks run at the same time.
+. Always set `-foe true`, so that a benchmark error stops the build.
+. Give `--enable-native-access=ALL-UNNAMED` to the forked JVMs.
+. Write the results to `build/reports/jmh/<implementation>.json`.
+. Add the new tasks and properties to `README.adoc`.
+
+=== Tests
+
+* Add the tasks `jmhSmokeJruby` and `jmhSmokeJava`.
+Each task runs each benchmark with one fork, no warm-up fork and one short iteration.
+These tasks examine operation, not performance.
+* Make `check` run the smoke tasks.
+* Add a test for the new method in `AsciidocConverter`. The test makes sure that includes operate.
+* Add a test that makes sure that the showcase input gives no log messages.
+
+=== Done When
+
+* `./gradlew jmh` gives JSON results with the same benchmarks for the two implementations.
+* `./gradlew check` passes.
+
+== Phase 3: JMH Profilers and Comparison Report
+
+=== Work
+
+. Add the property `-PjmhProfilers` to select JMH profilers.
+. Use these profilers:
++
+[cols="1,3"]
+|===
+|Profiler |Data
+
+|`gc`
+|Allocation and GC. See <<_memory_values>>.
+
+|`mempool`
+|Peak use of each memory pool. See <<_memory_values>>.
+
+|`cl`
+|Class loading.
+
+|`comp`
+|JIT compilation.
+
+|`jfr`
+|Java Flight Recorder (JFR) recordings.
+|===
+
+. Make sure that each profiler gives correct data in the `SingleShotTime` mode.
+. Add the property `-PgcLog` to give a GC log option to the forked JVMs.
+. Keep the profilers and the GC log off by default.
+Measure time in runs without them.
+Do not compare these times with times from runs with profilers or logs.
+. Add a task that makes one comparison report from the two JSON result files.
+Write it to `build/reports/benchmark/comparison.adoc`.
+For each value, show the metric name, the unit, the two results and the error that JMH reports, if there is one.
+For memory values, include the definitions from <<_memory_values>>.
+Do not show `mempool.total.used`.
+Stop with an error if the two files do not agree about the benchmarks, the JDK or the JMH settings.
+. Add the new properties and the report task to `README.adoc`.
+
+=== Tests
+
+* With example result files, the report has the correct values and units.
+* The report does not show `mempool.total.used`.
+* Result files that do not agree cause an error.
+* A short run with each profiler makes the expected data with the two implementations.
+* A run with `-PgcLog` makes a log file that is not empty.
+
+=== Done When
+
+* The report compares time, allocation, GC and memory pools for the two implementations.
+
+== Phase 4: Optional Total Process Time and Memory
+
+Do this phase only if the JMH values are not sufficient.
+For example, RSS is necessary to select a memory limit for a container.
+These methods were not tested.
+
+=== Work
+
+* Total process time: measure a start of `FeaturesShowcase` from outside the JVM.
+Examine existing tools first, for example Hyperfine.
+Hyperfine was not found on the computer of the first tests.
+Write a launcher only if the tools are not sufficient.
+Use the JDK of the Java 21 toolchain.
+* Peak RSS: select one of these methods:
+** A custom JMH profiler that reads `VmHWM`. The value is for the full life of the fork, with JMH code and warm-up.
+** A measurement from outside of the `FeaturesShowcase` process. The value does not include JMH.
++
+The two methods give different values. The report must show which method gave the value.
+
+=== Tests
+
+* The reader of `VmHWM` gives the correct value for known text.
+* A system without `/proc` gives no RSS value, and the run does not fail.
+* A process that fails causes an error.
+
+=== Done When
+
+* The report shows each value with its measurement method.
+
+== Rules for a Fair Comparison
+
+* Use the same JDK vendor and exact version, garbage collector, heap size (`-Xms` and `-Xmx`) and processor count.
+Set the heap size and the collector before a comparison of memory values.
+* The two JMH tasks run one after the other. JMH does not alternate the implementations.
+If the system load changes, do the two runs again.
+* Run on a computer with no other large processes. Keep the power settings the same.
+* Do not use `--refresh-dependencies` between the runs of one comparison.
+Record the snapshot timestamps with the results.
+To repeat a comparison later, pin the timestamped snapshot versions.
+These versions are available only while the repository keeps them.
+* The HTML output of the two implementations is not the same.
+The differences found are the generator tag, a font link, the table column width markup and the embedded CSS.
+Examine these differences again after each snapshot update.
+* The results apply only to the JDK of the test. The JIT compiler can change the results.
+The first times, in the exploration before Phase 1, used GraalVM Community 25.0.2.
+Do not compare them with results from Java 21.
+
+== Open Questions
+
+If a question has a default value, the plan uses it until there is a different decision.
+
+[cols="3,2"]
+|===
+|Question |Default
+
+|Which JDK vendor is the standard for the comparison?
+|None. Gradle selects a Java 21 JDK. Record its vendor and exact version with the results.
+
+|Which heap size must the benchmarks use?
+|None. The plan needs a decision before the first comparison of memory values.
+
+|Is peak RSS necessary?
+|No. Phase 4 is optional.
+
+|Is it necessary to compare more than one JDK vendor or version?
+|Not in this plan. This needs a change to the toolchain configuration.
+
+|Must the benchmarks disable the stylesheet, to decrease the output differences?
+|No. Measure the default behavior.
+
+|Are larger input documents necessary, to measure how time increases with size?
+|Not in this plan.
+
+|Must the benchmarks run in continuous integration?
+|No. Shared computers give unstable times.
+|===
+
+== Not in This Plan
+
+* Measurement of retained memory.
+* Gradle Profiler. It mainly measures Gradle builds.
+* Build scans.
+* Graphs and a history of results.
+* GraalVM Native Image.
