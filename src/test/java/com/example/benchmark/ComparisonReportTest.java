@@ -171,6 +171,35 @@ class ComparisonReportTest {
     }
 
     @Test
+    void makesAMarkdownSummaryOfTheTimeTables() throws IOException {
+        writeProcessResults("-Xmx512m");
+
+        String summary = ComparisonReport.summary(directory, directory.resolve("processes"));
+
+        assertTrue(summary.contains("| convertString | avgt | ms/op | 1.250 | 2.500 |\n"), summary);
+        assertTrue(summary.contains("| Total process time (ms) | java | 2 | 100.000 | 200.000 | 300.000 |\n"), summary);
+        assertTrue(summary.contains("| Peak RSS (MiB) | jruby | 0 | not available |"), summary);
+    }
+
+    @Test
+    void makesASummaryWithoutProcessResults() throws IOException {
+        String summary = ComparisonReport.summary(directory, directory.resolve("processes"));
+
+        assertTrue(summary.contains("| convertString |"), summary);
+        assertTrue(summary.contains("There are no process results."), summary);
+    }
+
+    @Test
+    void writesTheSummaryNextToTheReport() throws IOException {
+        Path output = directory.resolve("out/comparison.adoc");
+
+        ComparisonReport.main(new String[] {directory.toString(), directory.resolve("processes").toString(),
+                output.toString()});
+
+        assertTrue(Files.readString(output.resolveSibling("summary.md")).startsWith("### Time"));
+    }
+
+    @Test
     void ignoresTheOrderOfTheMemoryOptions() throws IOException {
         for (String implementation : ProcessBenchmark.IMPLEMENTATIONS) {
             Path file = directory.resolve(implementation + ".json");

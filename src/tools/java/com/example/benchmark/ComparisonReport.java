@@ -82,6 +82,7 @@ public class ComparisonReport {
         String report = create(Path.of(args[0]), Path.of(args[1]));
         Files.createDirectories(output.toAbsolutePath().getParent());
         Files.writeString(output, report);
+        Files.writeString(output.resolveSibling("summary.md"), summary(Path.of(args[0]), Path.of(args[1])));
         System.out.println("Report: " + output.toAbsolutePath());
     }
 
@@ -105,6 +106,32 @@ public class ComparisonReport {
         appendProcesses(report, processDir, timing);
         report.append(DEFINITIONS);
         return report.toString();
+    }
+
+    // The time tables in Markdown, for the job summary of GitHub.
+    // It does not examine if the results agree. Use it only after 'create'.
+    static String summary(Path jmhDir, Path processDir) throws IOException {
+        Pair timing = readPair(jmhDir).orElseThrow(() -> new IllegalStateException("No JMH results in " + jmhDir));
+        StringBuilder summary = new StringBuilder("### Time\n\n");
+        appendMarkdownRow(summary, "Benchmark", "Mode", "Unit", "java", "jruby");
+        summary.append("|---|---|---|--:|--:|\n");
+        // All benchmarks use the same parameters, so the summary shows only their names.
+        timeRows(timing).forEach(row -> {
+            row[0] = row[0].split(" ")[0];
+            appendMarkdownRow(summary, row);
+        });
+        summary.append("\n### Total Process Time and Peak RSS\n\n");
+        if (!Files.exists(processDir.resolve("process.csv"))) {
+            return summary.append("There are no process results.\n").toString();
+        }
+        appendMarkdownRow(summary, "Value", "Implementation", "Runs", "Minimum", "Median", "Maximum");
+        summary.append("|---|---|--:|--:|--:|--:|\n");
+        processRows(processDir).forEach(row -> appendMarkdownRow(summary, row));
+        return summary.toString();
+    }
+
+    private static void appendMarkdownRow(StringBuilder text, String... cells) {
+        text.append("| ").append(String.join(" | ", cells)).append(" |\n");
     }
 
     private static Optional<Pair> readPair(Path directory) throws IOException {
@@ -212,9 +239,16 @@ public class ComparisonReport {
         report.append("== Time\n\nThese values come from runs without profilers and GC logs. ")
                 .append("The error is the value that JMH reports.\n\n");
         appendTableStart(report, "Benchmark", "Mode");
-        timing.java().forEach((name, java) -> appendRow(report, name, java.settings().get("mode"),
-                java.score().unit(), formatTime(java.score()), formatTime(timing.jruby().get(name).score())));
+        timeRows(timing).forEach(row -> appendRow(report, row));
         report.append("|===\n\n");
+    }
+
+    private static List<String[]> timeRows(Pair timing) {
+        return timing.java().entrySet().stream()
+                .map(entry -> new String[] {entry.getKey(), entry.getValue().settings().get("mode"),
+                        entry.getValue().score().unit(), formatTime(entry.getValue().score()),
+                        formatTime(timing.jruby().get(entry.getKey()).score())})
+                .toList();
     }
 
     private static void appendProfile(StringBuilder report, Pair profile) {
@@ -267,9 +301,6 @@ public class ComparisonReport {
         requireEqual("JRuby dependencies of the JMH and process results", timing.jrubyEnvironment(),
                 readProperties(processDir.resolve("process-jruby.env.properties")));
 
-        List<ProcessBenchmark.Sample> samples = ProcessBenchmark.readCsv(csv).stream()
-                .filter(sample -> !sample.warmup())
-                .toList();
         report.append("Measurement method:: Each run starts a new JVM, without JMH, ")
                 .append("which converts the showcase input one time with `FeaturesShowcase`.\n");
         report.append("Total time:: Measured outside of the process, from its start to its exit.\n");
@@ -277,20 +308,7 @@ public class ComparisonReport {
         report.append("Runs:: The table does not include the warm-up run of each implementation.\n\n");
         report.append("[cols=\"2,1,1,1,1,1\",options=\"header\"]\n|===\n")
                 .append("|Value |Implementation |Runs |Minimum |Median |Maximum\n\n");
-        for (String implementation : ProcessBenchmark.IMPLEMENTATIONS) {
-            appendStatistics(report, "Total process time (ms)", implementation, samples.stream()
-                    .filter(sample -> sample.implementation().equals(implementation))
-                    .mapToDouble(ProcessBenchmark.Sample::totalMillis)
-                    .toArray());
-        }
-        for (String implementation : ProcessBenchmark.IMPLEMENTATIONS) {
-            appendStatistics(report, "Peak RSS (MiB)", implementation, samples.stream()
-                    .filter(sample -> sample.implementation().equals(implementation))
-                    .map(ProcessBenchmark.Sample::peakRssKiB)
-                    .filter(OptionalLong::isPresent)
-                    .mapToDouble(sample -> sample.getAsLong() / 1024.0)
-                    .toArray());
-        }
+        processRows(processDir).forEach(row -> appendRow(report, row));
         report.append("|===\n\n").append(RSS_DEFINITION).append('\n');
     }
 
@@ -302,17 +320,35 @@ public class ComparisonReport {
                 .toList();
     }
 
-    private static void appendStatistics(StringBuilder report, String label, String implementation, double[] values) {
+    private static List<String[]> processRows(Path processDir) throws IOException {
+        List<ProcessBenchmark.Sample> samples = ProcessBenchmark.readCsv(processDir.resolve("process.csv")).stream()
+                .filter(sample -> !sample.warmup())
+                .toList();
+        List<String[]> rows = new ArrayList<>();
+        for (String implementation : ProcessBenchmark.IMPLEMENTATIONS) {
+            rows.add(statisticsRow("Total process time (ms)", implementation, samples.stream()
+                    .filter(sample -> sample.implementation().equals(implementation))
+                    .mapToDouble(ProcessBenchmark.Sample::totalMillis)
+                    .toArray()));
+        }
+        for (String implementation : ProcessBenchmark.IMPLEMENTATIONS) {
+            rows.add(statisticsRow("Peak RSS (MiB)", implementation, samples.stream()
+                    .filter(sample -> sample.implementation().equals(implementation))
+                    .map(ProcessBenchmark.Sample::peakRssKiB)
+                    .filter(OptionalLong::isPresent)
+                    .mapToDouble(sample -> sample.getAsLong() / 1024.0)
+                    .toArray()));
+        }
+        return rows;
+    }
+
+    private static String[] statisticsRow(String label, String implementation, double[] values) {
         if (values.length == 0) {
-            report.append('|').append(label).append(" |").append(implementation)
-                    .append(" |0 |not available |not available |not available\n");
-            return;
+            return new String[] {label, implementation, "0", "not available", "not available", "not available"};
         }
         Statistics statistics = Statistics.of(values);
-        report.append('|').append(label).append(" |").append(implementation).append(" |").append(values.length)
-                .append(" |").append(number(statistics.minimum()))
-                .append(" |").append(number(statistics.median()))
-                .append(" |").append(number(statistics.maximum())).append('\n');
+        return new String[] {label, implementation, Integer.toString(values.length), number(statistics.minimum()),
+                number(statistics.median()), number(statistics.maximum())};
     }
 
     private static void appendTableStart(StringBuilder report, String first, String second) {

@@ -469,6 +469,7 @@ The CSV file keeps the values in KiB.
 == GitHub Workflow
 
 The workflow `Benchmarks` runs `make short` or `make full` on demand, and uploads the reports as an artifact.
+Its job summary shows the time table and the process table.
 It was not run in GitHub yet.
 
 == Rules for a Fair Comparison

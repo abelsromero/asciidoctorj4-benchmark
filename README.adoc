@@ -108,6 +108,9 @@ You can also use the GitHub CLI:
 
  gh workflow run benchmarks.yml --ref main -f mode=full -f heap=1g -f gc=G1
 
+The summary page of each run shows the *Time* table and the *Total Process Time and Peak RSS* table.
+The report task writes these tables to `summary.md`, next to `comparison.adoc`.
+
 The artifact of each run contains the comparison report, the raw results and the runner information in `runner.txt`.
 When a run fails, the artifact contains the files that exist.
 

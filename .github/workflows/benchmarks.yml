@@ -54,6 +54,22 @@ jobs:
       - name: Run the benchmarks
         run: make "$MODE" HEAP="$HEAP" GC="$GC"
 
+      - name: Show the times in the job summary
+        run: |
+          reports=build/reports
+          if [[ "$MODE" == short ]]; then reports=build/reports/short; fi
+          {
+            echo "## Benchmarks: $MODE, heap $HEAP, $GC GC"
+            echo
+            if [[ "$MODE" == short ]]; then
+              echo "> **Do not use the results of a short run to compare performance.**"
+            else
+              echo "> GitHub runners are shared computers. Compare the implementations only in the same run."
+            fi
+            echo
+            cat "$reports/benchmark/summary.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Add the runner information
         if: always()
         run: |
