@@ -96,6 +96,25 @@ To delete the build output, and all reports and results:
 
 CAUTION: `clean` also deletes the results of `full`. Copy the results that you want to keep before you use it.
 
+=== Run in GitHub
+
+The workflow `Benchmarks` (`.github/workflows/benchmarks.yml`) runs `make short` or `make full`.
+It starts only on demand, and only from the `main` branch.
+GitHub shows the start button only when the workflow file is in the default branch.
+
+To start it, open *Actions*, select *Benchmarks*, and select *Run workflow*.
+Then select the mode, the heap size and the garbage collector.
+You can also use the GitHub CLI:
+
+ gh workflow run benchmarks.yml --ref main -f mode=full -f heap=1g -f gc=G1
+
+The artifact of each run contains the comparison report, the raw results and the runner information in `runner.txt`.
+When a run fails, the artifact contains the files that exist.
+
+CAUTION: GitHub runners are shared computers, and their times can be unstable.
+Compare the two implementations only in the same run.
+Do not compare times from different runs or from your computer.
+
 === Make a Comparison
 
 Do these steps in this order.

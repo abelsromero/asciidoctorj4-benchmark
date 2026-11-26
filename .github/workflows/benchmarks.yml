@@ -1,0 +1,75 @@
+name: Benchmarks
+run-name: Benchmarks (${{ inputs.mode }}, heap ${{ inputs.heap }}, ${{ inputs.gc }} GC)
+
+# Only manual runs. Shared runners give unstable times.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'short examines operation only. full takes more than 20 minutes.'
+        type: choice
+        options: [short, full]
+        default: short
+      heap:
+        description: 'Heap size of the measured JVMs, for example 1g or 512m'
+        type: string
+        default: 1g
+      gc:
+        description: 'Garbage collector of the measured JVMs'
+        type: choice
+        options: [G1, Parallel, Serial, Z]
+        default: G1
+
+permissions:
+  contents: read
+
+jobs:
+  benchmarks:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # The inputs go to the scripts as variables, so that the shell does not run their text.
+    env:
+      MODE: ${{ inputs.mode }}
+      HEAP: ${{ inputs.heap }}
+      GC: ${{ inputs.gc }}
+    steps:
+      - name: Check the heap size
+        run: |
+          if [[ ! "$HEAP" =~ ^[1-9][0-9]*[mg]$ ]]; then
+            echo "::error::The heap size must be a number followed by 'm' or 'g'."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # No dependency cache, so that each run gets the latest snapshots.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run the benchmarks
+        run: make "$MODE" HEAP="$HEAP" GC="$GC"
+
+      - name: Add the runner information
+        if: always()
+        run: |
+          mkdir -p build/reports
+          { uname -a; lscpu; free -h; } > build/reports/runner.txt
+
+      # Also after a failure, to keep the results that exist.
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-reports-${{ inputs.mode }}-${{ github.run_number }}-${{ github.run_attempt }}
+          # 'short' writes to build/reports/short, and 'full' writes to build/reports.
+          path: |
+            build/reports/runner.txt
+            build/reports/short/
+            build/reports/jmh/
+            build/reports/benchmark/
+          if-no-files-found: warn

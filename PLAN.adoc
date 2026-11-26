@@ -466,6 +466,11 @@ The CSV file keeps the values in KiB.
 * The property `-PbenchReports` sets the directory for the results.
 * The `Makefile` has no automatic tests.
 
+== GitHub Workflow
+
+The workflow `Benchmarks` runs `make short` or `make full` on demand, and uploads the reports as an artifact.
+It was not run in GitHub yet.
+
 == Rules for a Fair Comparison
 
 * Use the same JDK vendor and exact version, garbage collector, heap size (`-Xms` and `-Xmx`) and processor count.
@@ -509,7 +514,8 @@ The `Makefile` uses `1g` until there is a decision.
 |Not in this plan.
 
 |Must the benchmarks run in continuous integration?
-|No. Shared computers give unstable times.
+|Only on demand, with the GitHub workflow `Benchmarks` from the `main` branch.
+Shared computers give unstable times.
 |===
 
 == Not in This Plan
