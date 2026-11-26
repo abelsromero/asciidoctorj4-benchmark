@@ -16,18 +16,58 @@ repositories {
     }
 }
 
+// The AsciidoctorJ implementations. Each one has a separate classpath.
+def implementations = [
+    jruby: libs.asciidoctorjjruby,
+    java : libs.asciidoctorjjava
+]
+
+// The implementation for the 'run' and 'test' tasks, and for the distribution.
+def selectedImpl = providers.gradleProperty('impl').getOrElse('java')
+if (!implementations.containsKey(selectedImpl)) {
+    throw new GradleException("Unknown value for -Pimpl: '${selectedImpl}'. Use one of: ${implementations.keySet().join(', ')}.")
+}
+
 dependencies {
-    implementation libs.asciidoctorjjava
+    implementation libs.asciidoctorjapi
 
     testImplementation platform(libs.junit.bom)
     testImplementation libs.junit.jupiter
     testRuntimeOnly libs.junit.launcher
 }
 
-tasks.withType(JavaCompile).configureEach {
-    options.release = 21
-    options.encoding = 'UTF-8'
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
 }
+
+def runtimeClasspaths = [:]
+def testRuntimeClasspaths = [:]
+
+implementations.each { impl, library ->
+    def engine = configurations.dependencyScope("${impl}Engine").get()
+    dependencies.add(engine.name, library)
+
+    def resolvable = { String name, List<String> parents ->
+        configurations.resolvable(name) {
+            parents.each { parent -> extendsFrom configurations.named(parent).get() }
+            extendsFrom engine
+            attributes {
+                attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+                attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+                attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+            }
+        }
+    }
+    runtimeClasspaths[impl] = resolvable("${impl}Runtime", ['implementation', 'runtimeOnly'])
+    testRuntimeClasspaths[impl] = resolvable("${impl}TestRuntime", ['testImplementation', 'testRuntimeOnly'])
+
+    if (impl == selectedImpl) {
+        ['runtimeClasspath', 'testRuntimeClasspath'].each { configurations.named(it) { extendsFrom engine } }
+    }
+}
+
 
 application {
     mainClass = 'com.example.asciidoctor.App'
@@ -39,16 +79,45 @@ tasks.named('run', JavaExec) {
     args 'docs/sample.adoc', layout.buildDirectory.dir('docs').get().asFile.path
 }
 
-tasks.register('runFeatures', JavaExec) {
+def capitalized = { String name -> name.capitalize() }
+
+def featuresTasks = implementations.keySet().collect { impl ->
+    tasks.register("runFeatures${capitalized(impl)}", JavaExec) {
+        group = 'application'
+        description = "Converts the AsciiDoc features showcase document with the ${impl} implementation."
+        classpath = files(sourceSets.main.output, runtimeClasspaths[impl])
+        mainClass = 'com.example.asciidoctor.FeaturesShowcase'
+        jvmArgs '--enable-native-access=ALL-UNNAMED'
+        args 'docs/features/features.adoc', layout.buildDirectory.dir("docs/${impl}").get().asFile.path
+    }
+}
+
+tasks.register('runFeatures') {
     group = 'application'
-    description = 'Converts the AsciiDoc features showcase document.'
-    classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'com.example.asciidoctor.FeaturesShowcase'
+    description = 'Converts the AsciiDoc features showcase document with each implementation.'
+    dependsOn featuresTasks
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
     jvmArgs '--enable-native-access=ALL-UNNAMED'
-    args 'docs/features/features.adoc', layout.buildDirectory.dir('docs').get().asFile.path
 }
 
 tasks.named('test', Test) {
-    useJUnitPlatform()
-    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    systemProperty 'expectedImpl', selectedImpl
+}
+
+def implTestTasks = implementations.keySet().collectEntries { impl ->
+    [impl, tasks.register("test${capitalized(impl)}", Test) {
+        group = 'verification'
+        description = "Runs the tests with the ${impl} implementation."
+        testClassesDirs = sourceSets.test.output.classesDirs
+        classpath = files(sourceSets.test.output, sourceSets.main.output, testRuntimeClasspaths[impl])
+        systemProperty 'expectedImpl', impl
+    }]
+}
+
+// The 'test' task already runs the tests with the selected implementation.
+tasks.named('check') {
+    dependsOn implTestTasks.findAll { it.key != selectedImpl }.values()
 }
