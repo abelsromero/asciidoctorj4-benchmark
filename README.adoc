@@ -1,6 +1,6 @@
-= AsciidoctorJ Example
+= AsciidoctorJ 4 Benchmark
 
-A small Gradle project that shows how to use AsciidoctorJ.
+A small Gradle project that shows how to use AsciidoctorJ, and that compares the performance of its two implementations.
 It uses a Java 21 toolchain, so it requires a Java 21 JDK.
 
 The project runs the same code with `asciidoctorj-java` and `asciidoctorj-jruby` 4.0.0-SNAPSHOT from the Maven Central snapshots repository.
@@ -11,7 +11,7 @@ To get the latest snapshot immediately, add the `--refresh-dependencies` option.
 
 * Convert a string to an HTML fragment.
 * Convert a file to a full HTML page.
-* Load a document and read its title.
+* Load a document, from a string to read its title, or from a file.
 
 == Usage
 
@@ -39,6 +39,100 @@ To run the tests with only one implementation:
  ./gradlew testJava
  ./gradlew testJruby
 
+== Benchmarks
+
+The benchmarks use the https://github.com/openjdk/jmh[Java Microbenchmark Harness] (JMH).
+`PLAN.adoc` describes the benchmarks, the rules for a fair comparison and the exact meaning of each memory value.
+
+The input is a copy of `features.adoc` without the include of the missing file.
+The build makes it in `build/benchmark-input`.
+
+[cols="1,3"]
+|===
+|Benchmark |Measures
+
+|`firstConversion`
+|In a new JVM: create the processor, convert the input and close the processor.
+
+|`createProcessor`
+|Create a processor in a warm JVM. The time does not include the close.
+
+|`closeProcessor`
+|Close a processor, which did no conversion, in a warm JVM. The time does not include the creation.
+
+|`convertString`
+|Convert a small string.
+
+|`loadDocument`
+|Parse the input, without conversion.
+
+|`convertShowcase`
+|Convert the input to a file.
+|===
+
+For `createProcessor` and `closeProcessor`, only the times are separate.
+JMH does the other step in a fixture for each invocation, and the profiler values include the two steps.
+JMH can give incorrect times with such fixtures for operations that take less than 1 ms.
+
+=== Run With Make
+
+ make short
+ make full
+
+`short` runs all steps with few repetitions. It takes between 2 and 3 minutes.
+Use it only to examine the information that you get.
+Its results go to `build/reports/short`, so they do not replace the results of `full`.
+
+`full` runs all steps of <<_make_a_comparison>> with the default settings. It takes more than 20 minutes.
+
+The two goals use a 1 GB heap and the G1 garbage collector.
+To use different values:
+
+ make full HEAP=2g GC=Parallel
+
+To delete the build output, and all reports and results:
+
+ make clean
+
+CAUTION: `clean` also deletes the results of `full`. Copy the results that you want to keep before you use it.
+
+=== Make a Comparison
+
+Do these steps in this order.
+Use the same `-PbenchHeap` and `-PbenchGc` values in all steps.
+The report stops if the results do not agree.
+
+. Measure time:
++
+ ./gradlew jmh -PbenchHeap=1g -PbenchGc=G1
++
+With the default settings, this takes more than 20 minutes.
+. Measure resource use. These results go to `build/reports/jmh/profile`:
++
+ ./gradlew jmh -PbenchHeap=1g -PbenchGc=G1 -PjmhProfilers=gc,mempool,cl,comp
+. Optional: measure the total time and the peak resident set size (RSS) of `FeaturesShowcase` processes, without JMH.
+The RSS is available only on Linux.
++
+ ./gradlew processBenchmark -PbenchHeap=1g -PbenchGc=G1
+. Make the report `build/reports/benchmark/comparison.adoc`:
++
+ ./gradlew benchmarkReport
+
+The report uses all results that are in `build/reports`.
+If old results do not agree with new results, delete `build/reports/jmh` and `build/reports/benchmark`.
+
+The heap size in the examples is only an example.
+
+To run the benchmarks of one implementation, use `jmhJava` or `jmhJruby`.
+
+A short run to examine operation:
+
+ ./gradlew jmh -PjmhForks=1 -PjmhWarmups=1 -PjmhIterations=1
+
+`check` includes the tasks `jmhSmokeJava` and `jmhSmokeJruby`.
+They run each benchmark one time with all profilers and the GC log.
+Their results are not applicable to compare performance.
+
 == Options
 
 [cols="1,1,3"]
@@ -48,4 +142,39 @@ To run the tests with only one implementation:
 |`-Pimpl`
 |`java`
 |The implementation (`java` or `jruby`) for the `run` and `test` tasks, and for the distribution.
+
+|`-PbenchHeap`
+|not set
+|The heap size (`-Xms` and `-Xmx`) of the measured JVMs, for example `1g`.
+
+|`-PbenchGc`
+|not set
+|The garbage collector of the measured JVMs, for example `G1` or `Parallel`.
+
+|`-PbenchReports`
+|`build/reports`
+|The directory for the benchmark results and the report.
+
+|`-PjmhIncludes`
+|all
+|A regular expression that selects benchmarks.
+
+|`-PjmhForks`, `-PjmhWarmups`, `-PjmhIterations`
+|see the benchmarks
+|The forks, warm-up iterations and measurement iterations.
+A value applies to all benchmarks.
+With a warm-up value more than `0`, `firstConversion` does not measure the first conversion.
+
+|`-PjmhProfilers`
+|not set
+|JMH profilers, separated by commas: `gc`, `mempool`, `cl`, `comp` and `jfr`.
+The JFR recordings go to `build/reports/jmh/profile/jfr`.
+
+|`-PgcLog`
+|not set
+|Writes GC logs to `build/reports/jmh/profile/gc`.
+
+|`-Pruns`
+|`20`
+|The number of runs of `processBenchmark` for each implementation, after one warm-up run.
 |===

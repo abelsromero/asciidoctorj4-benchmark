@@ -24,28 +24,27 @@ Total process time and total process memory are optional. See <<_memory_values>>
 |Implemented.
 
 |2. JMH benchmarks
-|Not started.
+|Implemented. The full run and the examination of the warm-up are not done.
 
 |3. JMH profilers and comparison report
-|Not started.
+|Implemented. One test is not complete. See <<_phase_3_jmh_profilers_and_comparison_report>>.
 
 |4. Optional: total process time and memory
-|Not started.
+|Implemented.
 |===
 
-=== Tests in a Temporary Copy
+`./gradlew check` passes.
+The benchmarks, profilers, process measurement and report operate in short runs.
+There are no results of a full run.
+Do not use the results of short runs to compare performance.
 
-Tests in a temporary copy of the project showed that JMH 1.37 can run with the two classpaths, without a Gradle plugin.
-The project does not contain this test code.
+=== Remaining Work
 
-* The benchmark converted a small string. It did not convert `features.adoc`.
-* The copy had a build from before Phase 1.
-* Gradle ran the benchmark with GraalVM Community 25.0.2.
-* A second test ran the `gc` and `mempool` profilers directly with Java 21. They gave results for the two implementations.
-* The tests used only the throughput mode. They did not use `SingleShotTime`.
-* The `jfr`, `cl` and `comp` profilers are in the JMH profiler list, but the tests did not run them.
-
-Do these checks again with the current build. Do not use the numbers from these tests to compare performance.
+. Select the heap size and the garbage collector for the comparison.
+The `Makefile` uses `1g` and `G1` by default. These values are not confirmed.
+. Add a test for the property `-PgcLog`.
+. Do the full run with `make full`.
+. Examine the results of each iteration. If they do not become stable, increase the warm-up and do the run again.
 
 == Decisions
 
@@ -257,6 +256,8 @@ The build gives its name in the system property `expectedImpl`.
 
 == Phase 2: JMH Benchmarks
 
+Status: implemented, but not verified with a full run.
+
 === Work
 
 . Add JMH 1.37 to the version catalog: `jmh-core` and `jmh-generator-annprocess`.
@@ -278,7 +279,13 @@ No `@Setup` method must use AsciidoctorJ.
 |Single shot time
 
 |`createProcessor`
-|Create and close a processor in a warm JVM. This is not the first conversion.
+|Create a processor in a warm JVM. A fixture closes it, and the time does not include the close.
+This is not the first conversion.
+|Average time
+
+|`closeProcessor`
+|Close a processor, which did no conversion, in a warm JVM. A fixture creates it, and the time does not include the creation.
+The profiler values of these two benchmarks include the creation and the close.
 |Average time
 
 |`convertString`
@@ -346,10 +353,21 @@ These tasks examine operation, not performance.
 
 === Done When
 
-* `./gradlew jmh` gives JSON results with the same benchmarks for the two implementations.
-* `./gradlew check` passes.
+[cols="3,1"]
+|===
+|Condition |Met
+
+|`./gradlew jmh` gives JSON results with the same benchmarks for the two implementations.
+|Only in short runs
+
+|`./gradlew check` passes.
+|Yes
+|===
 
 == Phase 3: JMH Profilers and Comparison Report
+
+Status: implemented. The smoke tasks give the GC log option directly to the JVM.
+Thus, no automatic test examines the property `-PgcLog`.
 
 === Work
 
@@ -385,6 +403,8 @@ Do not compare these times with times from runs with profilers or logs.
 Write it to `build/reports/benchmark/comparison.adoc`.
 For each value, show the metric name, the unit, the two results and the error that JMH reports, if there is one.
 For memory values, include the definitions from <<_memory_values>>.
+Show all times of the benchmarks in `ms/op`, with more decimals for very small values.
+Tell the reader that the profiler values of `createProcessor` and `closeProcessor` include the two operations.
 Do not show `mempool.total.used`.
 Stop with an error if the two files do not agree about the benchmarks, the JDK or the JMH settings.
 . Add the new properties and the report task to `README.adoc`.
@@ -399,26 +419,28 @@ Stop with an error if the two files do not agree about the benchmarks, the JDK o
 
 === Done When
 
-* The report compares time, allocation, GC and memory pools for the two implementations.
+[cols="3,1"]
+|===
+|Condition |Met
+
+|The report compares time, allocation, GC and memory pools for the two implementations.
+|Yes, with results of short runs
+|===
 
 == Phase 4: Optional Total Process Time and Memory
 
-Do this phase only if the JMH values are not sufficient.
-For example, RSS is necessary to select a memory limit for a container.
-These methods were not tested.
+Status: implemented.
+RSS is necessary, for example, to select a memory limit for a container.
 
-=== Work
+=== Result
 
-* Total process time: measure a start of `FeaturesShowcase` from outside the JVM.
-Examine existing tools first, for example Hyperfine.
-Hyperfine was not found on the computer of the first tests.
-Write a launcher only if the tools are not sufficient.
-Use the JDK of the Java 21 toolchain.
-* Peak RSS: select one of these methods:
-** A custom JMH profiler that reads `VmHWM`. The value is for the full life of the fork, with JMH code and warm-up.
-** A measurement from outside of the `FeaturesShowcase` process. The value does not include JMH.
-+
-The two methods give different values. The report must show which method gave the value.
+* The task `processBenchmark` starts `FeaturesShowcase` processes with the Java 21 toolchain, without JMH.
+It uses its own launcher. Hyperfine is not necessary.
+* The two implementations run in turns, after one warm-up run for each one.
+* Total process time is measured outside of the process, from its start to its exit.
+* Peak RSS: the process reads its own `VmHWM` after the conversion. The value does not include JMH.
+* The report shows the minimum, median and maximum. It shows peak RSS in `MiB` (1024 KiB).
+The CSV file keeps the values in KiB.
 
 === Tests
 
@@ -428,7 +450,21 @@ The two methods give different values. The report must show which method gave th
 
 === Done When
 
-* The report shows each value with its measurement method.
+[cols="3,1"]
+|===
+|Condition |Met
+
+|The report shows each value with its measurement method.
+|Yes
+|===
+
+== Shortcuts
+
+* `make short` runs all steps with few repetitions. The results go to `build/reports/short`.
+* `make full` runs all steps with the default settings. The results go to `build/reports`.
+* `make clean` deletes the build output, which includes all reports and results.
+* The property `-PbenchReports` sets the directory for the results.
+* The `Makefile` has no automatic tests.
 
 == Rules for a Fair Comparison
 
@@ -461,9 +497,7 @@ If a question has a default value, the plan uses it until there is a different d
 
 |Which heap size must the benchmarks use?
 |None. The plan needs a decision before the first comparison of memory values.
-
-|Is peak RSS necessary?
-|No. Phase 4 is optional.
+The `Makefile` uses `1g` until there is a decision.
 
 |Is it necessary to compare more than one JDK vendor or version?
 |Not in this plan. This needs a change to the toolchain configuration.

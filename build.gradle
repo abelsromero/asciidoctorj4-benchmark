@@ -28,8 +28,29 @@ if (!implementations.containsKey(selectedImpl)) {
     throw new GradleException("Unknown value for -Pimpl: '${selectedImpl}'. Use one of: ${implementations.keySet().join(', ')}.")
 }
 
+sourceSets {
+    // The JMH benchmarks.
+    jmh
+    // The programs that measure processes and make reports.
+    tools
+}
+
+configurations {
+    jmhImplementation.extendsFrom implementation
+}
+
 dependencies {
     implementation libs.asciidoctorjapi
+
+    jmhImplementation sourceSets.main.output
+    jmhImplementation libs.jmh.core
+    jmhAnnotationProcessor libs.jmh.annprocess
+
+    toolsImplementation sourceSets.main.output
+    toolsImplementation libs.gson
+
+    testImplementation sourceSets.tools.output
+    testImplementation libs.gson
 
     testImplementation platform(libs.junit.bom)
     testImplementation libs.junit.jupiter
@@ -43,6 +64,7 @@ java {
 }
 
 def runtimeClasspaths = [:]
+ext.runtimeClasspaths = runtimeClasspaths
 def testRuntimeClasspaths = [:]
 
 implementations.each { impl, library ->
@@ -121,3 +143,5 @@ def implTestTasks = implementations.keySet().collectEntries { impl ->
 tasks.named('check') {
     dependsOn implTestTasks.findAll { it.key != selectedImpl }.values()
 }
+
+apply from: 'gradle/benchmark.gradle'

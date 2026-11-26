@@ -46,6 +46,14 @@ class AsciidocConverterTest {
     }
 
     @Test
+    void loadsFileWithRelativeInclude(@TempDir Path tempDir) throws IOException {
+        Files.writeString(tempDir.resolve("title.adoc"), "= Included Title\n");
+        Path source = Files.writeString(tempDir.resolve("main.adoc"), "include::title.adoc[]\n\nSome text.\n");
+
+        assertEquals("Included Title", converter.load(source).getDoctitle());
+    }
+
+    @Test
     void readsDocumentTitle() {
         assertEquals("My Title", converter.title("= My Title\n\nSome text."));
     }

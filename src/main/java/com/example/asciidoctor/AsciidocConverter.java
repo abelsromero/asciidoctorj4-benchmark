@@ -42,6 +42,16 @@ public class AsciidocConverter implements AutoCloseable {
         return document.getDoctitle();
     }
 
+    // Reads a file, without conversion. Relative includes use the directory of the file.
+    // UNSAFE mode permits includes. Use it only with trusted source documents.
+    public Document load(Path source) {
+        Options options = Options.builder()
+                .safe(SafeMode.UNSAFE)
+                .baseDir(source.toAbsolutePath().getParent().toFile())
+                .build();
+        return asciidoctor.loadFile(source.toFile(), options);
+    }
+
     // Receives the warnings and errors of the processor.
     public void addLogHandler(LogHandler handler) {
         asciidoctor.registerLogHandler(handler);

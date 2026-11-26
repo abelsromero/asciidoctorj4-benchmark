@@ -1,0 +1,196 @@
+// Tasks for the JMH benchmarks, the process measurements and the reports. See PLAN.adoc.
+
+def runtimeClasspaths = ext.runtimeClasspaths
+def implementationNames = runtimeClasspaths.keySet() as List
+def toolchainLauncher = javaToolchains.launcherFor(java.toolchain)
+
+def property = { String name -> providers.gradleProperty(name).orNull }
+
+// -PbenchReports keeps the results of different runs apart.
+def reportsRoot = property('benchReports') != null ? file(property('benchReports'))
+        : layout.buildDirectory.dir('reports').get().asFile
+def jmhReports = new File(reportsRoot, 'jmh')
+def benchmarkReports = new File(reportsRoot, 'benchmark')
+def inputDir = layout.buildDirectory.dir('benchmark-input').get().asFile
+def benchmarkInput = new File(inputDir, 'features.adoc')
+
+// A copy of the showcase without the missing include, which causes a log message for each conversion.
+// JMH puts parameter values into the names of the JFR directories. Long paths make names that are too long,
+// and JMH then makes no recording and gives no error. Thus, the parameters are relative to the project.
+def relativePath = { File file -> projectDir.toPath().relativize(file.toPath()).toString() }
+
+def prepareBenchmarkInput = tasks.register('prepareBenchmarkInput', Sync) {
+    from 'docs/features'
+    into inputDir
+    filesMatching('features.adoc') {
+        filter { String line -> line == 'include::missing.adoc[]' ? null : line }
+    }
+}
+
+tasks.withType(Test).configureEach {
+    dependsOn prepareBenchmarkInput
+    systemProperty 'benchmarkInput', benchmarkInput.path
+}
+
+// The JVM options that the two implementations get in all measurements.
+def measuredJvmArgs = {
+    def result = ['--enable-native-access=ALL-UNNAMED']
+    def heap = property('benchHeap')
+    if (heap != null) {
+        result += ["-Xms${heap}".toString(), "-Xmx${heap}".toString()]
+    }
+    def collector = property('benchGc')
+    if (collector != null) {
+        result += "-XX:+Use${collector}GC".toString()
+    }
+    result
+}
+
+def writeEnvironment = { String impl, File file ->
+    def dependencies = runtimeClasspaths[impl].get().incoming.artifacts.artifacts
+            .collect { it.id.componentIdentifier.displayName }
+            .unique()
+            .sort()
+    file.text = [
+            "dependencies=${dependencies.join(', ')}",
+            "os=${System.getProperty('os.name')} ${System.getProperty('os.version')} ${System.getProperty('os.arch')}",
+            "processors=${Runtime.runtime.availableProcessors()}"
+    ].join('\n') + '\n'
+}
+
+def jmhClasspath = { String impl ->
+    files(sourceSets.jmh.output, sourceSets.main.output, runtimeClasspaths[impl], configurations.jmhRuntimeClasspath)
+}
+
+def profilerArgs = { List<String> profilers, File jfrDir ->
+    profilers.collectMany { ['-prof', it == 'jfr' ? "jfr:dir=${jfrDir}".toString() : it] }
+}
+
+def jmhTasks = implementationNames.collect { impl ->
+    def profilers = (property('jmhProfilers') ?: '').tokenize(',')*.trim()
+    def gcLog = property('gcLog') != null
+    // Runs with profilers or logs have a different directory, so that they do not replace the time results.
+    def resultDir = profilers || gcLog ? new File(jmhReports, 'profile') : jmhReports
+    def resultFile = new File(resultDir, "${impl}.json")
+    def gcLogDir = new File(resultDir, "gc/${impl}")
+
+    tasks.register("jmh${impl.capitalize()}", JavaExec) {
+        group = 'benchmark'
+        description = "Runs the JMH benchmarks with the ${impl} implementation."
+        dependsOn prepareBenchmarkInput
+        javaLauncher = toolchainLauncher
+        classpath = jmhClasspath(impl)
+        mainClass = 'org.openjdk.jmh.Main'
+        // JMH gives the JVM options of this process to the forked JVMs.
+        jvmArgs measuredJvmArgs()
+        if (gcLog) {
+            // %p is the process ID, so that each JVM has its own file.
+            jvmArgs "-Xlog:gc*:file=${gcLogDir}/gc-%p.log".toString()
+        }
+
+        args '-foe', 'true', '-rf', 'json', '-rff', resultFile.path,
+                '-p', "input=${relativePath(benchmarkInput)}",
+                '-p', "outputDir=${relativePath(layout.buildDirectory.dir("jmh-output/${impl}").get().asFile)}"
+        [jmhForks: '-f', jmhWarmups: '-wi', jmhIterations: '-i'].each { name, option ->
+            if (property(name) != null) {
+                args option, property(name)
+            }
+        }
+        args profilerArgs(profilers, new File(resultDir, "jfr/${impl}"))
+        if (property('jmhIncludes') != null) {
+            args property('jmhIncludes')
+        }
+
+        doFirst {
+            delete resultFile, new File(resultDir, "${impl}.env.properties"), gcLogDir
+            gcLogDir.parentFile.mkdirs()
+            if (gcLog) {
+                gcLogDir.mkdirs()
+            }
+        }
+        doLast {
+            writeEnvironment(impl, new File(resultDir, "${impl}.env.properties"))
+        }
+    }
+}
+
+// The two implementations must not run at the same time.
+jmhTasks.tail().inject(jmhTasks.head()) { previous, next ->
+    next.configure { mustRunAfter previous }
+    next
+}
+
+tasks.register('jmh') {
+    group = 'benchmark'
+    description = 'Runs the JMH benchmarks with each implementation.'
+    dependsOn jmhTasks
+}
+
+// The smoke tasks examine operation with all profilers and the GC log. They do not examine performance.
+implementationNames.each { impl ->
+    def smokeDir = layout.buildDirectory.dir("jmh-smoke/${impl}").get().asFile
+    def resultFile = new File(smokeDir, 'results.json')
+    def jfrDir = new File(smokeDir, 'jfr')
+    def gcLogDir = new File(smokeDir, 'gc')
+
+    def run = tasks.register("jmhSmokeRun${impl.capitalize()}", JavaExec) {
+        dependsOn prepareBenchmarkInput
+        javaLauncher = toolchainLauncher
+        classpath = jmhClasspath(impl)
+        mainClass = 'org.openjdk.jmh.Main'
+        jvmArgs '--enable-native-access=ALL-UNNAMED', "-Xlog:gc*:file=${gcLogDir}/gc-%p.log".toString()
+        args '-foe', 'true', '-f', '1', '-wf', '0', '-wi', '0', '-i', '1', '-r', '1s',
+                '-rf', 'json', '-rff', resultFile.path,
+                '-p', "input=${relativePath(benchmarkInput)}",
+                '-p', "outputDir=${relativePath(new File(smokeDir, 'output'))}"
+        args profilerArgs(['gc', 'mempool', 'cl', 'comp', 'jfr'], jfrDir)
+        doFirst {
+            delete smokeDir
+            gcLogDir.mkdirs()
+        }
+    }
+
+    def smoke = tasks.register("jmhSmoke${impl.capitalize()}", JavaExec) {
+        group = 'verification'
+        description = "Runs each benchmark one time with the ${impl} implementation and examines the data."
+        dependsOn run
+        javaLauncher = toolchainLauncher
+        classpath = files(sourceSets.tools.output, configurations.toolsRuntimeClasspath)
+        mainClass = 'com.example.benchmark.SmokeCheck'
+        args resultFile.path, jfrDir.path, gcLogDir.path
+    }
+
+    tasks.named('check') { dependsOn smoke }
+}
+
+tasks.register('processBenchmark', JavaExec) {
+    group = 'benchmark'
+    description = 'Measures total time and peak RSS of FeaturesShowcase processes, without JMH.'
+    dependsOn prepareBenchmarkInput, 'toolsClasses'
+    javaLauncher = toolchainLauncher
+    classpath = files(sourceSets.tools.output, configurations.toolsRuntimeClasspath)
+    mainClass = 'com.example.benchmark.ProcessBenchmark'
+    args property('runs') ?: '20', benchmarkInput.path, benchmarkReports.path,
+            layout.buildDirectory.dir('process-output').get().asFile.path
+    jvmArgumentProviders.add({
+        implementationNames.collect { impl ->
+            def classpath = files(sourceSets.tools.output, sourceSets.main.output, runtimeClasspaths[impl])
+            "-Dclasspath.${impl}=${classpath.asPath}".toString()
+        }
+    } as CommandLineArgumentProvider)
+    systemProperty 'childJvmArgs', measuredJvmArgs().join(' ')
+    dependsOn runtimeClasspaths.values().collect { files(it) }
+    doLast {
+        implementationNames.each { writeEnvironment(it, new File(benchmarkReports, "process-${it}.env.properties")) }
+    }
+}
+
+tasks.register('benchmarkReport', JavaExec) {
+    group = 'benchmark'
+    description = 'Compares the results of the two implementations. It does not run measurements.'
+    mustRunAfter jmhTasks, 'processBenchmark'
+    javaLauncher = toolchainLauncher
+    classpath = files(sourceSets.tools.output, configurations.toolsRuntimeClasspath)
+    mainClass = 'com.example.benchmark.ComparisonReport'
+    args jmhReports.path, benchmarkReports.path, new File(benchmarkReports, 'comparison.adoc').path
+}

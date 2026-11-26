@@ -14,7 +14,7 @@ v1.0, 2026-11-26: First version
 :imagesdir: images
 :data-uri:
 :includedir: includes
-:project-name: AsciidoctorJ Example
+:project-name: AsciidoctorJ 4 Benchmark
 
 // This line comment does not show in the output.
 
