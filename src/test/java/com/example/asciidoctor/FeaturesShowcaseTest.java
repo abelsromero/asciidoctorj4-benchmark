@@ -1,5 +1,6 @@
 package com.example.asciidoctor;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -65,22 +66,34 @@ class FeaturesShowcaseTest {
     @ValueSource(strings = {
             "comment does not show",
             "only in DocBook output",
-            "Unresolved directive",
             "tag::greet"
     })
     void hidesContent(String unexpected) {
         assertFalse(html.contains(unexpected), () -> "Found in output: " + unexpected);
     }
 
+    // The showcase includes a file that does not exist, on purpose.
     @Test
-    void convertsWithoutLogMessages() {
+    void showsOnlyTheExpectedUnresolvedDirective() {
+        List<String> unresolved = html.lines()
+                .filter(line -> line.contains("Unresolved directive"))
+                .toList();
+
+        assertEquals(1, unresolved.size(), unresolved::toString);
+        assertTrue(unresolved.get(0).contains("include::missing.adoc[]"), unresolved::toString);
+    }
+
+    @Test
+    void logsOnlyTheMissingInclude() {
         try (AsciidocConverter converter = new AsciidocConverter()) {
             List<String> messages = new CopyOnWriteArrayList<>();
             converter.addLogHandler(record -> messages.add(record.getMessage()));
 
             converter.convertFile(Path.of("docs/features/features.adoc"), outputDir.resolve("logs"));
 
-            assertTrue(messages.isEmpty(), messages::toString);
+            assertEquals(1, messages.size(), messages::toString);
+            assertTrue(messages.get(0).startsWith("include file not found:"), messages::toString);
+            assertTrue(messages.get(0).endsWith("missing.adoc"), messages::toString);
         }
     }
 }
