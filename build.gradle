@@ -1,0 +1,54 @@
+plugins {
+    id 'application'
+}
+
+repositories {
+    mavenCentral()
+    maven {
+        name = 'centralSnapshots'
+        url = 'https://central.sonatype.com/repository/maven-snapshots/'
+        mavenContent {
+            snapshotsOnly()
+        }
+        content {
+            includeGroup 'org.asciidoctor'
+        }
+    }
+}
+
+dependencies {
+    implementation libs.asciidoctorjjava
+
+    testImplementation platform(libs.junit.bom)
+    testImplementation libs.junit.jupiter
+    testRuntimeOnly libs.junit.launcher
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+application {
+    mainClass = 'com.example.asciidoctor.App'
+    // JRuby loads native libraries.
+    applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED']
+}
+
+tasks.named('run', JavaExec) {
+    args 'docs/sample.adoc', layout.buildDirectory.dir('docs').get().asFile.path
+}
+
+tasks.register('runFeatures', JavaExec) {
+    group = 'application'
+    description = 'Converts the AsciiDoc features showcase document.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.example.asciidoctor.FeaturesShowcase'
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    args 'docs/features/features.adoc', layout.buildDirectory.dir('docs').get().asFile.path
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+}

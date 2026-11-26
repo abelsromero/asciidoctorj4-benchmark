@@ -1,0 +1,25 @@
+= AsciidoctorJ Sample
+:toc:
+:icons: font
+
+== Introduction
+
+This document is converted with https://github.com/asciidoctor/asciidoctorj[AsciidoctorJ].
+
+NOTE: AsciidoctorJ runs Asciidoctor on the JVM with JRuby.
+
+== Code
+
+[source,java]
+----
+System.out.println("Hello");
+----
+
+== Table
+
+[cols="1,2",options="header"]
+|===
+|Method |Purpose
+|`convert` |Converts a string
+|`convertFile` |Converts a file
+|===

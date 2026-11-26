@@ -1,0 +1,7 @@
+= Included Chapter
+
+This section comes from a different file.
+
+== Included Subsection
+
+The `leveloffset` option changes the section levels.

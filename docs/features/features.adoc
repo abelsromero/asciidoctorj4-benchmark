@@ -1,0 +1,249 @@
+= AsciiDoc Features Showcase: A Tour of the Syntax
+Jane Doe <jane@example.com>; John Smith
+v1.0, 2026-11-26: First version
+:description: Sample document with many AsciiDoc features
+:doctype: article
+:toc: left
+:toclevels: 3
+:sectnums:
+:sectanchors:
+:icons: font
+:experimental:
+:stem: asciimath
+:source-highlighter: highlight.js
+:imagesdir: images
+:data-uri:
+:includedir: includes
+:project-name: AsciidoctorJ Example
+
+// This line comment does not show in the output.
+
+////
+This block comment does not show in the output.
+////
+
+This preamble introduces *{project-name}*, version {revnumber}.
+
+[#text]
+== Text Formatting
+
+*Bold*, _italic_, `monospace`, *_bold italic_*, #highlight#, H~2~O and E=mc^2^.
+
+Unconstrained formatting: **C**reate, __R__ead.
+
+[.underline]#Underline#, [.line-through]#line through# and "`curved quotes`".
+
+Character replacements: (C) (R) (TM) -> => and an em dash -- here. +
+This line follows a hard line break.
+
+Literal text: +{project-name}+.
+
+== Links and References
+
+* External link: https://asciidoc.org[AsciiDoc website]
+* Email: mailto:jane@example.com[Send a message]
+* Cross reference: <<text>>
+* Cross reference with text: <<tables,the tables section>>
+* Reference to a bibliography entry: <<asciidoc>>
+
+A footnote.footnote:[This is the footnote text.] A named footnote.footnote:shared[Shared footnote.] And a second use of it.footnote:shared[]
+
+((Indexed term)) and a hidden index term.(((AsciiDoc,index)))
+
+== Lists
+
+.Unordered and nested
+* Level one
+** Level two
+*** Level three
+
+.Ordered
+. First
+. Second
+.. Nested item
+
+.Checklist
+* [x] Done
+* [ ] Pending
+
+Description list::
+CPU:: The processor.
+RAM:: The memory.
+
+[qanda]
+What is AsciiDoc?::
+A lightweight markup language.
+
+.List item with attached block
+* Item
++
+This paragraph belongs to the item.
+
+== Admonitions
+
+NOTE: A note.
+
+TIP: A tip.
+
+IMPORTANT: Important information.
+
+CAUTION: Use caution.
+
+[WARNING]
+====
+A warning block with two paragraphs.
+
+This is the second paragraph.
+====
+
+== Blocks
+
+.Example block
+====
+Example content.
+====
+
+.Sidebar
+****
+Sidebar content.
+****
+
+[quote,Albert Einstein]
+____
+Imagination is more important than knowledge.
+____
+
+[verse,Carl Sandburg,Fog]
+____
+The fog comes
+on little cat feet.
+____
+
+....
+A literal block keeps    spaces and *markup*.
+....
+
+--
+An open block.
+--
+
+[%collapsible]
+====
+This content is hidden until you open it.
+====
+
+++++
+<p id="passthrough">Raw HTML from a passthrough block.</p>
+++++
+
+[.lead]
+A paragraph with the lead role.
+
+'''
+
+[discrete]
+=== A Discrete Heading
+
+This heading does not show in the table of contents.
+
+== Source Code
+
+.Java with callouts
+[source,java,linenums]
+----
+public static void main(String[] args) { // <1>
+    System.out.println("Hello");         // <2>
+}
+----
+<1> The entry point.
+<2> Prints a message.
+
+.Tagged region from an external file
+[source,java]
+----
+include::{includedir}/Greeting.java[tag=greet,indent=0]
+----
+
+[#tables]
+== Tables
+
+.Alignment, formats and spans
+[cols="<2,^1,>1e",options="header,footer"]
+|===
+|Name |Quantity |Price
+
+|Apple |3 |1.20
+|Pear |5 |2.10
+2+|Cell that spans two columns |0.00
+.2+|Cell that spans two rows |1 |1.00
+|2 |2.00
+
+|Total |11 |6.30
+|===
+
+.CSV data
+[%header,format=csv]
+|===
+Language,Year
+Java,1995
+Ruby,1995
+|===
+
+.AsciiDoc content in a cell
+[cols="1,2a"]
+|===
+|Nested list
+|
+* One
+* Two
+|===
+
+== Images and Macros
+
+.Block image
+image::logo.svg[Logo,120,120]
+
+An inline image: image:logo.svg[Small logo,20,20].
+
+Press kbd:[Ctrl+C] to copy. Click btn:[OK]. Select menu:File[Save As].
+
+== Math
+
+Inline: stem:[sqrt(4) = 2].
+
+[stem]
+++++
+sum_(i=1)^n i = (n(n+1))/2
+++++
+
+== Attributes and Conditionals
+
+ifdef::project-name[]
+The `project-name` attribute is set.
+endif::[]
+
+ifndef::undefined-attribute[]
+The `undefined-attribute` attribute is not set.
+endif::[]
+
+ifeval::[{toclevels} > 2]
+The table of contents shows three levels.
+endif::[]
+
+ifdef::backend-docbook[This text shows only in DocBook output.]
+
+Counter values: {counter:item}, {counter:item}, {counter:item}.
+
+include::{includedir}/chapter.adoc[leveloffset=+1]
+
+[appendix]
+== Extra Information
+
+Appendix content.
+
+[bibliography]
+== References
+
+* [[[asciidoc]]] Asciidoctor Project. _AsciiDoc Language Documentation_. https://docs.asciidoctor.org/asciidoc/latest/
+
+include::missing.adoc[]

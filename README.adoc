@@ -1,0 +1,30 @@
+= AsciidoctorJ Example
+
+A small Gradle project that shows how to use AsciidoctorJ.
+It requires Java 21 or later.
+
+The project uses `asciidoctorj-jruby` 4.0.0-SNAPSHOT from the Maven Central snapshots repository.
+Gradle caches snapshots for 24 hours.
+To get the latest snapshot immediately, add the `--refresh-dependencies` option.
+
+`AsciidocConverter` shows three operations:
+
+* Convert a string to an HTML fragment.
+* Convert a file to a full HTML page.
+* Load a document and read its title.
+
+== Usage
+
+Convert `docs/sample.adoc` to `build/docs/sample.html`:
+
+ ./gradlew run
+
+`FeaturesShowcase` converts `docs/features/features.adoc`, which uses many AsciiDoc features.
+The output is `build/docs/features.html`.
+The browser needs network access to show the icons, code highlight and math.
+
+ ./gradlew runFeatures
+
+Run the tests:
+
+ ./gradlew test
