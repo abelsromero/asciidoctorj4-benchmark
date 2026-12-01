@@ -127,6 +127,9 @@ public class ComparisonReport {
         appendMarkdownRow(summary, "Value", "Implementation", "Runs", "Minimum", "Median", "Maximum");
         summary.append("|---|---|--:|--:|--:|--:|\n");
         processRows(processDir).forEach(row -> appendMarkdownRow(summary, row));
+        if (hasNative(processDir)) {
+            summary.append("\n`java-native` uses the Serial GC and a different JDK. It has no JMH results.\n");
+        }
         return summary.toString();
     }
 
@@ -301,15 +304,41 @@ public class ComparisonReport {
         requireEqual("JRuby dependencies of the JMH and process results", timing.jrubyEnvironment(),
                 readProperties(processDir.resolve("process-jruby.env.properties")));
 
-        report.append("Measurement method:: Each run starts a new JVM, without JMH, ")
+        report.append("Measurement method:: Each run starts a new process, without JMH, ")
                 .append("which converts the showcase input one time with `FeaturesShowcase`.\n");
         report.append("Total time:: Measured outside of the process, from its start to its exit.\n");
-        report.append("RSS source:: The process reads its own `VmHWM` after the conversion, before the JVM stops.\n");
+        report.append("RSS source:: The process reads its own `VmHWM` after the conversion, before the process stops.\n");
         report.append("Runs:: The table does not include the warm-up run of each implementation.\n\n");
+        if (hasNative(processDir)) {
+            appendNative(report, processDir, info, timing);
+        }
         report.append("[cols=\"2,1,1,1,1,1\",options=\"header\"]\n|===\n")
                 .append("|Value |Implementation |Runs |Minimum |Median |Maximum\n\n");
         processRows(processDir).forEach(row -> appendRow(report, row));
         report.append("|===\n\n").append(RSS_DEFINITION).append('\n');
+    }
+
+    private static boolean hasNative(Path processDir) throws IOException {
+        return ProcessBenchmark.readCsv(processDir.resolve("process.csv")).stream()
+                .anyMatch(sample -> sample.implementation().equals(ProcessBenchmark.NATIVE));
+    }
+
+    private static void appendNative(StringBuilder report, Path processDir, Properties info, Pair timing)
+            throws IOException {
+        Properties environment = readProperties(processDir.resolve("process-java-native.env.properties"));
+        requireEqual("dependencies of the java and java-native results",
+                timing.javaEnvironment().getProperty("dependencies"), environment.getProperty("dependencies"));
+        report.append("=== Native Executable\n\n");
+        report.append("`java-native` is a GraalVM Native Image of the `java` implementation. ")
+                .append("It has no JMH results.\n\n");
+        report.append("Native Image:: ").append(environment.getProperty("nativeImage")).append('\n');
+        report.append("Build options:: `").append(environment.getProperty("nativeBuildArgs")).append("`\n");
+        String runtimeArgs = info.getProperty("nativeArgs", "");
+        report.append("Run options:: ").append(runtimeArgs.isEmpty() ? "none" : "`" + runtimeArgs + "`")
+                .append("\n\n");
+        report.append("CAUTION: `java-native` uses the Serial garbage collector, and its class library comes from ")
+                .append("the GraalVM JDK. The `java` and `jruby` processes can use a different collector and JDK. ")
+                .append("Thus, the differences are not only the effect of native compilation.\n\n");
     }
 
     // Gradle can change the order of the options.
@@ -324,14 +353,18 @@ public class ComparisonReport {
         List<ProcessBenchmark.Sample> samples = ProcessBenchmark.readCsv(processDir.resolve("process.csv")).stream()
                 .filter(sample -> !sample.warmup())
                 .toList();
+        List<String> implementations = new ArrayList<>(ProcessBenchmark.IMPLEMENTATIONS);
+        if (samples.stream().anyMatch(sample -> sample.implementation().equals(ProcessBenchmark.NATIVE))) {
+            implementations.add(ProcessBenchmark.NATIVE);
+        }
         List<String[]> rows = new ArrayList<>();
-        for (String implementation : ProcessBenchmark.IMPLEMENTATIONS) {
+        for (String implementation : implementations) {
             rows.add(statisticsRow("Total process time (ms)", implementation, samples.stream()
                     .filter(sample -> sample.implementation().equals(implementation))
                     .mapToDouble(ProcessBenchmark.Sample::totalMillis)
                     .toArray()));
         }
-        for (String implementation : ProcessBenchmark.IMPLEMENTATIONS) {
+        for (String implementation : implementations) {
             rows.add(statisticsRow("Peak RSS (MiB)", implementation, samples.stream()
                     .filter(sample -> sample.implementation().equals(implementation))
                     .map(ProcessBenchmark.Sample::peakRssKiB)

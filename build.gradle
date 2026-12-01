@@ -66,6 +66,7 @@ java {
 def runtimeClasspaths = [:]
 ext.runtimeClasspaths = runtimeClasspaths
 def testRuntimeClasspaths = [:]
+ext.testRuntimeClasspaths = testRuntimeClasspaths
 
 implementations.each { impl, library ->
     def engine = configurations.dependencyScope("${impl}Engine").get()

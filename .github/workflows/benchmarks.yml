@@ -1,5 +1,5 @@
 name: Benchmarks
-run-name: Benchmarks (${{ inputs.mode }}, heap ${{ inputs.heap }}, ${{ inputs.gc }} GC)
+run-name: Benchmarks (${{ inputs.mode }}, heap ${{ inputs.heap }}, ${{ inputs.gc }} GC, native ${{ inputs.native }})
 
 # Only manual runs. Shared runners give unstable times.
 on:
@@ -19,6 +19,10 @@ on:
         type: choice
         options: [G1, Parallel, Serial, Z]
         default: G1
+      native:
+        description: 'Also measure the native executable of the java implementation (GraalVM, Serial GC)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +37,7 @@ jobs:
       MODE: ${{ inputs.mode }}
       HEAP: ${{ inputs.heap }}
       GC: ${{ inputs.gc }}
+      NATIVE: ${{ inputs.native }}
     steps:
       - name: Check the heap size
         run: |
@@ -45,14 +50,27 @@ jobs:
         with:
           persist-credentials: false
 
+      # This step sets GRAALVM_HOME. It must be before the JDK 21 setup, so that JDK 21 stays first in the PATH.
+      - uses: graalvm/setup-graalvm@v1
+        if: inputs.native
+        with:
+          distribution: graalvm-community
+          java-version: '25.0.2'
+          set-java-home: 'false'
+
       # No dependency cache, so that each run gets the latest snapshots.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
+      # Stops before the long measurements if the native executable does not operate correctly.
+      - name: Test the native executable
+        if: inputs.native
+        run: ./gradlew testNative
+
       - name: Run the benchmarks
-        run: make "$MODE" HEAP="$HEAP" GC="$GC"
+        run: make "$MODE" HEAP="$HEAP" GC="$GC" NATIVE="$NATIVE"
 
       - name: Show the times in the job summary
         run: |

@@ -31,6 +31,9 @@ Total process time and total process memory are optional. See <<_memory_values>>
 
 |4. Optional: total process time and memory
 |Implemented.
+
+|5. Optional: native executable
+|Implemented. The full run is not done. It was not run in GitHub.
 |===
 
 `./gradlew check` passes.
@@ -458,6 +461,31 @@ The CSV file keeps the values in KiB.
 |Yes
 |===
 
+== Phase 5: Optional Native Executable
+
+Status: implemented.
+
+=== Decisions
+
+* `java-native` is a GraalVM Native Image of `ProcessProbe`, with the `java` implementation.
+It uses the reachability metadata that the `asciidoctorj-java` JAR contains.
+JRuby is not in this phase.
+* Only `processBenchmark` measures it. JMH measurements stay in the JVM.
+* It is optional. The property `-PbenchNative` enables it. Thus, other tasks do not need GraalVM.
+* A task that calls `native-image` builds it. The project does not use the GraalVM Gradle plugin,
+because each implementation has a separate classpath.
+* The JVM measurements stay on Java 21. The GraalVM JDK can be a different version.
+* The build always selects the Serial garbage collector. The executable gets only the heap options.
+* The report shows the GraalVM version, the build options, the run options and these limits.
+
+=== Tests
+
+* `testNative` makes sure that the native executable makes the same output as the JVM,
+that it accepts the heap options, and that it records its peak RSS.
+* With example result files, the report shows the `java-native` values only when they exist.
+* Different dependencies of `java` and `java-native` cause an error.
+* The native executable gets only the heap options.
+
 == Shortcuts
 
 * `make short` runs all steps with few repetitions. The results go to `build/reports/short`.
@@ -469,6 +497,8 @@ The CSV file keeps the values in KiB.
 == GitHub Workflow
 
 The workflow `Benchmarks` runs `make short` or `make full` on demand, and uploads the reports as an artifact.
+With the `native` option, it installs GraalVM Community 25.0.2, runs `testNative`, and also measures `java-native`.
+JDK 21 stays the JDK of Gradle and of the JVM measurements.
 Its job summary shows the time table and the process table.
 It was not run in GitHub yet.
 
@@ -525,4 +555,5 @@ Shared computers give unstable times.
 * Gradle Profiler. It mainly measures Gradle builds.
 * Build scans.
 * Graphs and a history of results.
-* GraalVM Native Image.
+* JMH measurements of a native executable.
+* A native executable of the JRuby implementation.

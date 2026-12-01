@@ -18,6 +18,9 @@ public class ProcessBenchmark {
 
     static final List<String> IMPLEMENTATIONS = List.of("java", "jruby");
 
+    // The optional native executable of the java implementation. It has no JMH results.
+    static final String NATIVE = "java-native";
+
     // Run 0 is a warm-up run. It decreases the effect of an empty file cache.
     record Sample(String implementation, int run, double totalMillis, OptionalLong peakRssKiB) {
 
@@ -48,6 +51,18 @@ public class ProcessBenchmark {
             });
         }
 
+        String nativeExecutable = System.getProperty("nativeExecutable");
+        List<String> nativeArgs = nativeArgs(jvmArgs);
+        if (nativeExecutable != null) {
+            commands.put(NATIVE, rssFile -> {
+                List<String> command = new ArrayList<>();
+                command.add(nativeExecutable);
+                command.addAll(nativeArgs);
+                command.addAll(List.of(rssFile.toString(), input.toString(), workDir.resolve(NATIVE).toString()));
+                return command;
+            });
+        }
+
         Files.createDirectories(reportDir);
         Path csv = reportDir.resolve("process.csv");
         // A failed measurement must not leave results of an earlier measurement.
@@ -61,10 +76,18 @@ public class ProcessBenchmark {
         info.setProperty("vmVersion", System.getProperty("java.vm.version"));
         info.setProperty("vmVendor", System.getProperty("java.vm.vendor"));
         info.setProperty("jvmArgs", String.join(" ", jvmArgs));
+        if (nativeExecutable != null) {
+            info.setProperty("nativeArgs", String.join(" ", nativeArgs));
+        }
         try (Writer writer = Files.newBufferedWriter(reportDir.resolve("process-info.properties"))) {
             info.store(writer, null);
         }
         System.out.println("Process results: " + csv.toAbsolutePath());
+    }
+
+    // A native executable accepts only the heap options. Its garbage collector is set when it is built.
+    static List<String> nativeArgs(List<String> jvmArgs) {
+        return jvmArgs.stream().filter(argument -> argument.startsWith("-Xm")).toList();
     }
 
     // Each command gets the file to which the process writes its peak RSS.
