@@ -1,6 +1,7 @@
 // Tasks for the JMH benchmarks, the process measurements and the reports. See PLAN.adoc.
 
 def runtimeClasspaths = ext.runtimeClasspaths
+def testRuntimeClasspaths = ext.testRuntimeClasspaths
 def implementationNames = runtimeClasspaths.keySet() as List
 def toolchainLauncher = javaToolchains.launcherFor(java.toolchain)
 
@@ -56,6 +57,59 @@ def writeEnvironment = { String impl, File file ->
             "os=${System.getProperty('os.name')} ${System.getProperty('os.version')} ${System.getProperty('os.arch')}",
             "processors=${Runtime.runtime.availableProcessors()}"
     ].join('\n') + '\n'
+}
+
+// The native executable is optional, because it needs a GraalVM JDK. -PbenchNative enables it.
+def benchNative = property('benchNative') != null && property('benchNative') != 'false'
+def nativeDir = layout.buildDirectory.dir('native').get().asFile
+def nativeExecutable = new File(nativeDir, 'showcase')
+def nativeVersionFile = new File(nativeDir, 'native-image-version.txt')
+// Only the Serial collector is available in all GraalVM distributions.
+def nativeBuildArgs = ['--no-fallback', '--gc=serial']
+
+// The first location that is set. The toolchain JDK is usually not a GraalVM JDK.
+def nativeImageTool = {
+    def home = property('graalvmHome') ?: System.getenv('GRAALVM_HOME') ?: System.getenv('JAVA_HOME')
+    def tool = home == null ? null : new File(home, 'bin/native-image')
+    if (tool == null || !tool.canExecute()) {
+        throw new GradleException("No 'native-image' in '${home}'. "
+                + "Set -PgraalvmHome or GRAALVM_HOME to a GraalVM JDK.")
+    }
+    tool.path
+}
+
+def nativeCompile = tasks.register('nativeCompile', Exec) {
+    group = 'build'
+    description = 'Builds a native executable of FeaturesShowcase with the java implementation. It needs GraalVM.'
+    def classpath = files(sourceSets.tools.output, sourceSets.main.output, runtimeClasspaths.java)
+    inputs.files classpath
+    inputs.property 'buildArgs', nativeBuildArgs
+    inputs.property 'graalvm', providers.provider { nativeImageTool() }
+    outputs.files nativeExecutable, nativeVersionFile
+    doFirst {
+        nativeDir.mkdirs()
+        def version = providers.exec { commandLine nativeImageTool(), '--version' }.standardOutput.asText.get()
+        nativeVersionFile.text = version.readLines().first() + '\n'
+        commandLine([nativeImageTool()] + nativeBuildArgs + ['-cp', classpath.asPath, '-o', nativeExecutable.path,
+                'com.example.benchmark.ProcessProbe'])
+    }
+    // Exec needs a command line before the task runs.
+    commandLine 'native-image'
+}
+
+// Compares the output of the native executable with the output of the JVM.
+def testNative = tasks.register('testNative', Test) {
+    group = 'verification'
+    description = 'Tests the native executable. It needs GraalVM.'
+    dependsOn nativeCompile
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = files(sourceSets.test.output, sourceSets.main.output, testRuntimeClasspaths.java)
+    systemProperty 'nativeExecutable', nativeExecutable.path
+    filter { includeTestsMatching 'com.example.benchmark.NativeShowcaseTest' }
+}
+
+if (benchNative) {
+    tasks.named('check') { dependsOn testNative }
 }
 
 def jmhClasspath = { String impl ->
@@ -180,8 +234,21 @@ tasks.register('processBenchmark', JavaExec) {
     } as CommandLineArgumentProvider)
     systemProperty 'childJvmArgs', measuredJvmArgs().join(' ')
     dependsOn runtimeClasspaths.values().collect { files(it) }
+    if (benchNative) {
+        dependsOn nativeCompile
+        systemProperty 'nativeExecutable', nativeExecutable.path
+    }
+    def nativeEnvironment = new File(benchmarkReports, 'process-java-native.env.properties')
+    doFirst {
+        delete nativeEnvironment
+    }
     doLast {
         implementationNames.each { writeEnvironment(it, new File(benchmarkReports, "process-${it}.env.properties")) }
+        if (benchNative) {
+            writeEnvironment('java', nativeEnvironment)
+            nativeEnvironment << "nativeImage=${nativeVersionFile.text.trim()}\n"
+            nativeEnvironment << "nativeBuildArgs=${nativeBuildArgs.join(' ')}\n"
+        }
     }
 }
 

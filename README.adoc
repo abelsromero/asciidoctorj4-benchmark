@@ -74,6 +74,32 @@ For `createProcessor` and `closeProcessor`, only the times are separate.
 JMH does the other step in a fixture for each invocation, and the profiler values include the two steps.
 JMH can give incorrect times with such fixtures for operations that take less than 1 ms.
 
+=== Native Executable
+
+`processBenchmark` can also measure `java-native`, which is a GraalVM Native Image of the `java` implementation.
+This is optional. It needs a GraalVM JDK with `native-image`.
+The build uses the first of these locations that is set: `-PgraalvmHome`, `GRAALVM_HOME`, `JAVA_HOME`.
+The Java classes still come from the Java 21 toolchain.
+
+To build the executable in `build/native` and compare its output with the output of the JVM:
+
+ ./gradlew testNative
+
+To measure it, add `-PbenchNative` to `processBenchmark`:
+
+ ./gradlew processBenchmark -PbenchNative -PbenchHeap=1g -PbenchGc=G1
+
+With `-PbenchNative`, `check` also runs `testNative`.
+The report then shows `java-native` in the *Total Process Time and Peak RSS* table.
+There are no JMH results for `java-native`.
+
+CAUTION: The native executable gets only the heap options.
+It always uses the Serial garbage collector, which is available in all GraalVM distributions.
+Its class library comes from the GraalVM JDK, which can be a different version than Java 21.
+Thus, the differences between `java` and `java-native` are not only the effect of native compilation.
+
+To measure `java-native` with `make`, add `NATIVE=true`. See also <<_run_in_github>>.
+
 === Run With Make
 
  make short
@@ -90,6 +116,10 @@ To use different values:
 
  make full HEAP=2g GC=Parallel
 
+To also measure `java-native`, which needs GraalVM:
+
+ make full NATIVE=true
+
 To delete the build output, and all reports and results:
 
  make clean
@@ -104,9 +134,12 @@ GitHub shows the start button only when the workflow file is in the default bran
 
 To start it, open *Actions*, select *Benchmarks*, and select *Run workflow*.
 Then select the mode, the heap size and the garbage collector.
+To also measure `java-native`, select the `native` option.
+The workflow then installs GraalVM Community 25.0.2, and runs `testNative` before the benchmarks.
+The JVM measurements stay on Java 21.
 You can also use the GitHub CLI:
 
- gh workflow run benchmarks.yml --ref main -f mode=full -f heap=1g -f gc=G1
+ gh workflow run benchmarks.yml --ref main -f mode=full -f heap=1g -f gc=G1 -f native=true
 
 The summary page of each run shows the *Time* table and the *Total Process Time and Peak RSS* table.
 The report task writes these tables to `summary.md`, next to `comparison.adoc`.
@@ -195,6 +228,14 @@ The JFR recordings go to `build/reports/jmh/profile/jfr`.
 |`-PgcLog`
 |not set
 |Writes GC logs to `build/reports/jmh/profile/gc`.
+
+|`-PbenchNative`
+|not set
+|Adds `java-native` to `processBenchmark`, and adds `testNative` to `check`.
+
+|`-PgraalvmHome`
+|`GRAALVM_HOME`, then `JAVA_HOME`
+|The GraalVM JDK that builds the native executable.
 
 |`-Pruns`
 |`20`

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -168,6 +169,63 @@ class ComparisonReportTest {
         assertTrue(report.contains("|Peak RSS (MiB) |jruby |0 |not available"), report);
         assertTrue(report.contains("Measurement method::"), report);
         assertTrue(report.contains("VmHWM"), report);
+    }
+
+    // Adds java-native samples to the process results of the JVM implementations.
+    private void writeNativeResults() throws IOException {
+        writeProcessResults("-Xmx512m");
+        Path processes = directory.resolve("processes");
+        List<ProcessBenchmark.Sample> samples =
+                new ArrayList<>(ProcessBenchmark.readCsv(processes.resolve("process.csv")));
+        samples.add(new ProcessBenchmark.Sample(ProcessBenchmark.NATIVE, 1, 8, OptionalLong.of(2048)));
+        ProcessBenchmark.writeCsv(samples, processes.resolve("process.csv"));
+        Files.writeString(processes.resolve("process-info.properties"),
+                "nativeArgs=-Xmx512m\n", StandardOpenOption.APPEND);
+        Path environment = processes.resolve("process-java-native.env.properties");
+        Files.copy(directory.resolve("java.env.properties"), environment);
+        Files.writeString(environment, "\nnativeImage=native-image 25\nnativeBuildArgs=--gc=serial\n",
+                StandardOpenOption.APPEND);
+    }
+
+    @Test
+    void showsTheNativeProcessResults() throws IOException {
+        writeNativeResults();
+
+        String report = report();
+
+        assertTrue(report.contains("|Total process time (ms) |java-native |1 |8.000 |8.000 |8.000"), report);
+        assertTrue(report.contains("|Peak RSS (MiB) |java-native |1 |2.000 |2.000 |2.000"), report);
+        assertTrue(report.contains("Native Image:: native-image 25\n"), report);
+        assertTrue(report.contains("Build options:: `--gc=serial`\n"), report);
+        assertTrue(report.contains("Run options:: `-Xmx512m`\n"), report);
+        assertTrue(report.contains("uses the Serial garbage collector"), report);
+    }
+
+    @Test
+    void showsTheNativeResultsInTheSummary() throws IOException {
+        writeNativeResults();
+
+        String summary = ComparisonReport.summary(directory, directory.resolve("processes"));
+
+        assertTrue(summary.contains("| Total process time (ms) | java-native | 1 | 8.000 |"), summary);
+        assertTrue(summary.contains("`java-native` uses the Serial GC"), summary);
+    }
+
+    @Test
+    void stopsIfTheNativeExecutableUsesOtherDependencies() throws IOException {
+        writeNativeResults();
+        Path environment = directory.resolve("processes/process-java-native.env.properties");
+        Files.writeString(environment, Files.readString(environment).replace("-java:1", "-java:2"));
+
+        assertThrows(IllegalStateException.class, this::report);
+    }
+
+    @Test
+    void doesNotShowNativeValuesWithoutNativeResults() throws IOException {
+        writeProcessResults("-Xmx512m");
+
+        assertFalse(report().contains("java-native"));
+        assertFalse(ComparisonReport.summary(directory, directory.resolve("processes")).contains("java-native"));
     }
 
     @Test

@@ -47,6 +47,13 @@ class ProcessBenchmarkTest {
     }
 
     @Test
+    void givesOnlyTheHeapOptionsToTheNativeExecutable() {
+        List<String> jvmArgs = List.of("--enable-native-access=ALL-UNNAMED", "-Xms1g", "-Xmx1g", "-XX:+UseG1GC");
+
+        assertEquals(List.of("-Xms1g", "-Xmx1g"), ProcessBenchmark.nativeArgs(jvmArgs));
+    }
+
+    @Test
     void stopsIfAProcessFails() {
         Map<String, Function<Path, List<String>>> commands =
                 Map.of("bad", rssFile -> List.of(JAVA, "--no-such-option"));
